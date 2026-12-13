@@ -1,0 +1,47 @@
+name: Photo carb simulator build
+run-name: Photo carb simulator build (${{ github.ref_name }})
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'PhotoCarbs/**'
+      - '.github/workflows/photo_carbs_simulator.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: Compile photo feature without signing or publishing
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Select Xcode
+        run: sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+      - name: Apply photo carb customization
+        run: bash PhotoCarbs/apply.sh
+      - name: Compile Loop for simulator
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace LoopWorkspace.xcworkspace \
+            -scheme LoopWorkspace \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/PhotoCarbs \
+            CODE_SIGNING_ALLOWED=NO \
+            SUPPORTS_MACCATALYST=NO \
+            build 2>&1 | tee photo-carb-build.log
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: photo-carb-simulator-build-log
+          path: photo-carb-build.log
+          if-no-files-found: ignore
+          retention-days: 7
