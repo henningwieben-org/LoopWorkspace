@@ -1,0 +1,26 @@
+name: Photo carb integration checks
+on:
+  pull_request:
+    paths: ['Loop', 'PhotoCarbs/**', '.github/workflows/*loop*.yml', '.github/workflows/photo_carbs_checks.yml']
+  push:
+    paths: ['Loop', 'PhotoCarbs/**', '.github/workflows/*loop*.yml', '.github/workflows/photo_carbs_checks.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test service without API calls
+        run: node --test PhotoCarbs/server/server.test.mjs
+      - name: Check customization against pinned Loop
+        run: |
+          git submodule update --init Loop
+          bash PhotoCarbs/apply.sh
+          git -C Loop diff --check

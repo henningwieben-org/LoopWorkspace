@@ -180,6 +180,9 @@ jobs:
           submodules: recursive
           ref: ${{ env.TARGET_BRANCH }}
 
+      - name: Apply photo carb draft feature
+        run: bash PhotoCarbs/apply.sh
+
       # Customize Loop: Download and apply patches
       - name: Customize Loop
         run: |
