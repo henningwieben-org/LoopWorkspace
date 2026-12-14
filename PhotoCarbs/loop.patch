@@ -126,10 +126,10 @@ index 5831836f..10f894c6 100644
      private var mainCard: some View {
 diff --git a/Loop/Views/PhotoCarbEntryView.swift b/Loop/Views/PhotoCarbEntryView.swift
 new file mode 100644
-index 00000000..14d329ab
+index 00000000..6a579243
 --- /dev/null
 +++ b/Loop/Views/PhotoCarbEntryView.swift
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,401 @@
 +// Photo estimates are drafts only. This view cannot save carbs or deliver insulin.
 +import SwiftUI
 +import UIKit
@@ -210,6 +210,62 @@ index 00000000..14d329ab
 +    }
 +}
 +
++private func photoServiceURL(_ endpoint: String) -> URL? {
++        guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
++              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
++              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
++        return url
++    }
++
++struct PhotoCarbServiceSettingsView: View {
++    @Environment(\.dismiss) private var dismiss
++    @AppStorage("PhotoCarbServiceURL") private var savedEndpoint = ""
++    @AppStorage("PhotoCarbConsentEndpoint") private var consentEndpoint = ""
++    @State private var endpoint = ""
++    @State private var token = ""
++    @State private var allowSharing = false
++    @State private var errorMessage: String?
++
++    var body: some View {
++        Form {
++            Section(header: Text("Estimation service")) {
++                TextField("https://your-service.example/estimate", text: Binding(
++                    get: { endpoint },
++                    set: { endpoint = $0; allowSharing = false }
++                ))
++                .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
++                SecureField("Service access token", text: $token)
++                    .textInputAutocapitalization(.never).disableAutocorrection(true)
++                Text("Enter the access token for your estimation service. This iPhone stores it in Keychain.")
++                    .font(.caption)
++                Toggle("Allow sending food photos and portion notes to this service and OpenAI", isOn: $allowSharing)
++                    .disabled(photoServiceURL(endpoint) == nil)
++                Text("Tap Estimate carbs on the meal screen to send a photo.")
++                    .font(.caption)
++                Button("Save") { save(forget: false) }
++                    .disabled(photoServiceURL(endpoint) == nil || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                Button("Forget service settings", role: .destructive) { save(forget: true) }
++            }
++            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
++        }
++        .navigationTitle("Estimation service")
++        .onAppear {
++            endpoint = savedEndpoint
++            token = PhotoCarbCredential.read()
++            allowSharing = !consentEndpoint.isEmpty && photoServiceURL(endpoint)?.absoluteString == consentEndpoint
++        }
++    }
++
++    private func save(forget: Bool) {
++        do {
++            try PhotoCarbCredential.save(forget ? "" : token.trimmingCharacters(in: .whitespacesAndNewlines))
++            savedEndpoint = forget ? "" : (photoServiceURL(endpoint)?.absoluteString ?? "")
++            consentEndpoint = !forget && allowSharing ? savedEndpoint : ""
++            dismiss()
++        } catch { errorMessage = error.localizedDescription }
++    }
++}
++
 +struct PhotoCarbEntryView: View {
 +    @Environment(\.presentationMode) private var presentationMode
 +    @AppStorage("PhotoCarbServiceURL") private var endpoint = ""
@@ -260,15 +316,15 @@ index 00000000..14d329ab
 +                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
 +                    Button("Choose photo") { picker = .library }
 +                    TextField("Portion, weight, ingredients (optional)", text: $notes)
-+                    if !consent {
-+                        Text("Enable photo sharing in Estimation service below to get an estimate.").font(.caption)
++                    if !consent || token.isEmpty || serviceURL == nil {
++                        Text("Set up photo sharing in Loop Settings → Estimation service.").font(.caption)
 +                    }
 +                    Button("Estimate carbs") { startEstimate() }
 +                        .disabled(image == nil || !consent || token.isEmpty || serviceURL == nil)
 +                }.disabled(busy)
 +                if busy {
 +                    Section {
-+                        ProgressView("Estimating…")
++                        ProgressView("Estimatingâ€¦")
 +                        Button("Cancel estimate") {
 +                            requestTask?.cancel()
 +                            // The task clears busy after cancellation has completed.
@@ -280,7 +336,7 @@ index 00000000..14d329ab
 +                        Text(estimate.summary)
 +                        if estimate.canEstimate {
 +                            Text("Estimated carbs: \(estimate.carbsGrams, specifier: "%.0f") g")
-+                            Text("Possible range: \(estimate.lowerGrams, specifier: "%.0f")–\(estimate.upperGrams, specifier: "%.0f") g")
++                            Text("Possible range: \(estimate.lowerGrams, specifier: "%.0f")â€“\(estimate.upperGrams, specifier: "%.0f") g")
 +                                .foregroundColor(.secondary)
 +                        }
 +                        ForEach(Array(estimate.assumptions.enumerated()), id: \.offset) { _, assumption in
@@ -294,7 +350,7 @@ index 00000000..14d329ab
 +                                onApply(amount)
 +                                presentationMode.wrappedValue.dismiss()
 +                            }.disabled(!reviewed || amount == nil || busy)
-+                            Text("This fills the meal-entry draft. Review absorption time there, then tap Continue for Loop’s bolus confirmation. Nothing is saved here.")
++                            Text("This fills the meal-entry draft. Review absorption time there, then tap Continue for Loopâ€™s bolus confirmation. Nothing is saved here.")
 +                                .font(.caption)
 +                        } else {
 +                            Text("No usable estimate. Add portion details and try again, or enter carbs manually.")
@@ -308,28 +364,6 @@ index 00000000..14d329ab
 +                    Text("Photo estimates can miss portion sizes, sauces and hidden ingredients. Check the food and portion before using an estimate. Saving carbs in Loop can affect automated insulin delivery.")
 +                        .font(.footnote)
 +                }
-+                Section(header: Text("Estimation service")) {
-+                    TextField("https://your-service.example/estimate", text: $endpoint)
-+                        .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
-+                    SecureField("Service access token", text: $token)
-+                        .textInputAutocapitalization(.never).disableAutocorrection(true)
-+                    Text("Use your private estimation server, not an OpenAI API key. The access token is stored in this iPhone’s Keychain when you request an estimate.")
-+                        .font(.caption)
-+                    Toggle("Allow sending food photos and portion notes to this service and OpenAI", isOn: Binding(
-+                        get: { consent },
-+                        set: { allowed in consentEndpoint = allowed ? (serviceURL?.absoluteString ?? "") : "" }
-+                    ))
-+                    .disabled(serviceURL == nil)
-+                    Text("This iPhone remembers your choice. Tap Estimate carbs to send a photo.")
-+                        .font(.caption)
-+                    Button("Forget service settings", role: .destructive) {
-+                        do {
-+                            try PhotoCarbCredential.save("")
-+                            endpoint = ""
-+                            token = ""
-+                        } catch { errorMessage = error.localizedDescription }
-+                    }
-+                }.disabled(busy)
 +            }
 +            .navigationTitle("Photo carb estimate")
 +            .navigationBarTitleDisplayMode(.inline)
@@ -355,19 +389,14 @@ index 00000000..14d329ab
 +                }
 +            }
 +            .onChange(of: notes) { _ in invalidateEstimate() }
-+            .onChange(of: endpoint) { _ in invalidateEstimate(); consentEndpoint = "" }
++            .onChange(of: endpoint) { _ in invalidateEstimate() }
 +            .onChange(of: token) { _ in invalidateEstimate() }
 +            .onChange(of: reviewedGrams) { _ in reviewed = false }
 +            .onDisappear { requestTask?.cancel() }
 +        }
 +    }
 +
-+    private var serviceURL: URL? {
-+        guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
-+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
-+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
-+        return url
-+    }
++    private var serviceURL: URL? { photoServiceURL(endpoint) }
 +
 +    private func invalidateEstimate() {
 +        estimate = nil
@@ -400,7 +429,6 @@ index 00000000..14d329ab
 +        requestTask = Task { @MainActor in
 +            defer { busy = false; requestTask = nil }
 +            do {
-+                try PhotoCarbCredential.save(accessToken)
 +                let scale = min(1, 1280 / max(image.size.width, image.size.height))
 +                let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
 +                let format = UIGraphicsImageRendererFormat()
@@ -503,3 +531,26 @@ index 00000000..14d329ab
 +        }
 +    }
 +}
+diff --git a/Loop/Views/SettingsView.swift b/Loop/Views/SettingsView.swift
+index 5575fa8c..cefec91e 100644
+--- a/Loop/Views/SettingsView.swift
++++ b/Loop/Views/SettingsView.swift
+@@ -3,7 +3,7 @@
+ //  LoopUI
+ //
+ //  Created by Rick Pasetto on 6/24/20.
+-//  Copyright © 2020 LoopKit Authors. All rights reserved.
++//  Copyright Â© 2020 LoopKit Authors. All rights reserved.
+ //
+ 
+ import LoopKit
+@@ -89,6 +89,9 @@ public struct SettingsView: View {
+                     }
+                 }
+                 Group {
++                    Section {
++                        NavigationLink("Estimation service", destination: PhotoCarbServiceSettingsView())
++                    }
+                     if viewModel.servicesViewModel.showServices {
+                         servicesSection
+                     }
