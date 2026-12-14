@@ -47,9 +47,9 @@ jobs:
         run: bash PhotoCarbs/apply.sh
       - name: Compile this checkout for iPhone Simulator
         run: |
-          xcodebuild -quiet -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
+          xcodebuild -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/PhotoSimulator" CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO build
+            -derivedDataPath build/PhotoCarbs CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO build
       - name: Install build dependencies
         run: bundle install
       - name: Suppress Match credential tables
