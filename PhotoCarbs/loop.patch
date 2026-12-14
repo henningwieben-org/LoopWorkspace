@@ -1,0 +1,556 @@
+diff --git a/Loop.xcodeproj/project.pbxproj b/Loop.xcodeproj/project.pbxproj
+index 8f8f9dce..fc28cd03 100644
+--- a/Loop.xcodeproj/project.pbxproj
++++ b/Loop.xcodeproj/project.pbxproj
+@@ -7,6 +7,7 @@
+ 	objects = {
+ 
+ /* Begin PBXBuildFile section */
++		F0CA00000000000000000001 /* PhotoCarbEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CA00000000000000000002 /* PhotoCarbEntryView.swift */; };
+ 		1419606428D9550400BA86E0 /* LoopKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 437AFEE6203688CF008C4892 /* LoopKitUI.framework */; };
+ 		1419606928D9554E00BA86E0 /* LoopKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 437AFEE6203688CF008C4892 /* LoopKitUI.framework */; };
+ 		1419606A28D955BC00BA86E0 /* MockKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C101947127DD473C004E7EB8 /* MockKitUI.framework */; };
+@@ -760,6 +761,7 @@
+ /* End PBXCopyFilesBuildPhase section */
+ 
+ /* Begin PBXFileReference section */
++		F0CA00000000000000000002 /* PhotoCarbEntryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCarbEntryView.swift; sourceTree = "<group>"; };
+ 		142CB7582A60BF2E0075748A /* EditMode.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = EditMode.swift; sourceTree = "<group>"; };
+ 		142CB75A2A60BFC30075748A /* FavoriteFoodsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FavoriteFoodsView.swift; sourceTree = "<group>"; };
+ 		1452F4A82A851C9400F8B9E4 /* AddEditFavoriteFoodViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddEditFavoriteFoodViewModel.swift; sourceTree = "<group>"; };
+@@ -1974,6 +1976,7 @@
+ 				C1F8B1DB223862D500DD66CF /* BolusProgressTableViewCell.xib */,
+ 				43B260481ED248FB008CAA77 /* CarbEntryTableViewCell.swift */,
+ 				149A28BC2A853E6C00052EDF /* CarbEntryView.swift */,
++				F0CA00000000000000000002 /* PhotoCarbEntryView.swift */,
+ 				431A8C3F1EC6E8AB00823B9C /* CircleMaskView.swift */,
+ 				A9A056B224B93C62007CF06D /* CriticalEventLogExportView.swift */,
+ 				C191D2A025B3ACAA00C26C0B /* DosingStrategySelectionView.swift */,
+@@ -3427,6 +3430,7 @@
+ 				1DA649A7244126CD00F61E75 /* UserNotificationAlertScheduler.swift in Sources */,
+ 				439A7942211F631C0041B75F /* RootNavigationController.swift in Sources */,
+ 				149A28BD2A853E6C00052EDF /* CarbEntryView.swift in Sources */,
++				F0CA00000000000000000001 /* PhotoCarbEntryView.swift in Sources */,
+ 				4F11D3C020DCBEEC006E072C /* GlucoseBackfillRequestUserInfo.swift in Sources */,
+ 				89E267FC2292456700A3F2AF /* FeatureFlags.swift in Sources */,
+ 				43A567691C94880B00334FAC /* LoopDataManager.swift in Sources */,
+diff --git a/Loop/Info.plist b/Loop/Info.plist
+index 0acbff06..02faef69 100644
+--- a/Loop/Info.plist
++++ b/Loop/Info.plist
+@@ -62,7 +62,7 @@
+ 	<key>NSBluetoothPeripheralUsageDescription</key>
+ 	<string>The app needs to use Bluetooth to send and receive data from your diabetes devices.</string>
+ 	<key>NSCameraUsageDescription</key>
+-	<string>Camera is used to scan barcodes of devices.</string>
++	<string>Camera is used to scan barcodes of devices and take food photos for carb estimates.</string>
+ 	<key>NSFaceIDUsageDescription</key>
+ 	<string>Face ID is used to authenticate insulin bolus and to save changes to therapy settings.</string>
+ 	<key>NSHealthShareUsageDescription</key>
+diff --git a/Loop/View Models/CarbEntryViewModel.swift b/Loop/View Models/CarbEntryViewModel.swift
+index 37dedee3..dba65507 100644
+--- a/Loop/View Models/CarbEntryViewModel.swift	
++++ b/Loop/View Models/CarbEntryViewModel.swift	
+@@ -118,6 +118,20 @@ final class CarbEntryViewModel: ObservableObject {
+     
+     var originalCarbEntry: StoredCarbEntry? = nil
+     private var favoriteFood: FavoriteFood? = nil
++    private var preserveMealOnFavoriteDeselection = false
++
++    /// Only changes the draft quantity. Normal validation and bolus confirmation still apply.
++    func applyReviewedPhotoCarbs(_ grams: Double) {
++        guard grams.isFinite, grams > 0,
++              grams <= maxCarbEntryQuantity.doubleValue(for: .gram()) else { return }
++        // Favorite selection is observed on the next main-run-loop turn. Suppress its
++        // usual draft reset so it cannot overwrite these carbs or the chosen absorption time.
++        if selectedFavoriteFoodIndex != -1 {
++            preserveMealOnFavoriteDeselection = true
++            selectedFavoriteFoodIndex = -1
++        }
++        carbsQuantity = HKQuantity(unit: .gram(), doubleValue: grams).doubleValue(for: preferredCarbUnit)
++    }
+     
+     private var updatedCarbEntry: NewCarbEntry? {
+         if let quantity = carbsQuantity, quantity != 0 {
+@@ -238,6 +252,10 @@ final class CarbEntryViewModel: ObservableObject {
+     }
+ 
+     private func favoriteFoodSelected(at index: Int) {
++        if index == -1, preserveMealOnFavoriteDeselection {
++            preserveMealOnFavoriteDeselection = false
++            return
++        }
+         self.absorptionEditIsProgrammatic = true
+         if index == -1 {
+             self.carbsQuantity = 0
+diff --git a/Loop/Views/CarbEntryView.swift b/Loop/Views/CarbEntryView.swift
+index 5831836f..10f894c6 100644
+--- a/Loop/Views/CarbEntryView.swift
++++ b/Loop/Views/CarbEntryView.swift
+@@ -21,6 +21,7 @@ struct CarbEntryView: View, HorizontalSizeClassOverride {
+     
+     @State private var showHowAbsorptionTimeWorks = false
+     @State private var showAddFavoriteFood = false
++    @State private var showPhotoCarbEntry = false
+     
+     private let isNewEntry: Bool
+ 
+@@ -70,6 +71,16 @@ struct CarbEntryView: View, HorizontalSizeClassOverride {
+ 
+                 mainCard
+                     .padding(.top, 8)
++
++                if isNewEntry {
++                    Button {
++                        clearExpandedRow()
++                        showPhotoCarbEntry = true
++                    } label: {
++                        Label("Estimate carbs from photo", systemImage: "camera")
++                    }
++                    .padding(.top, 12)
++                }
+                 
+                 continueActionButton
+                 
+@@ -93,6 +104,11 @@ struct CarbEntryView: View, HorizontalSizeClassOverride {
+         .sheet(isPresented: $showHowAbsorptionTimeWorks) {
+             HowAbsorptionTimeWorksView()
+         }
++        .sheet(isPresented: $showPhotoCarbEntry) {
++            PhotoCarbEntryView(maximumGrams: viewModel.maxCarbEntryQuantity.doubleValue(for: .gram())) { grams in
++                viewModel.applyReviewedPhotoCarbs(grams)
++            }
++        }
+     }
+     
+     private var mainCard: some View {
+diff --git a/Loop/Views/PhotoCarbEntryView.swift b/Loop/Views/PhotoCarbEntryView.swift
+new file mode 100644
+index 00000000..6a579243
+--- /dev/null
++++ b/Loop/Views/PhotoCarbEntryView.swift
+@@ -0,0 +1,401 @@
++// Photo estimates are drafts only. This view cannot save carbs or deliver insulin.
++import SwiftUI
++import UIKit
++import PhotosUI
++import AVFoundation
++import Security
++
++private struct PhotoCarbEstimate: Decodable {
++    let canEstimate: Bool
++    let summary: String
++    let carbsGrams: Double
++    let lowerGrams: Double
++    let upperGrams: Double
++    let assumptions: [String]
++
++    func validate(maximum: Double) throws {
++        guard carbsGrams.isFinite, lowerGrams.isFinite, upperGrams.isFinite,
++              lowerGrams >= 0, lowerGrams <= carbsGrams, carbsGrams <= upperGrams,
++              upperGrams <= maximum, summary.count <= 1000,
++              assumptions.count <= 12, assumptions.allSatisfy({ $0.count <= 1000 }) else {
++            throw PhotoCarbError.message("The service returned an invalid estimate. Enter carbs manually.")
++        }
++    }
++}
++
++private enum PhotoCarbError: LocalizedError {
++    case message(String)
++    var errorDescription: String? {
++        switch self { case .message(let text): return text }
++    }
++}
++
++private enum PhotoCarbCredential {
++    private static var query: [String: Any] {
++        [kSecClass as String: kSecClassGenericPassword,
++         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Loop") + ".photo-carbs",
++         kSecAttrAccount as String: "service-token"]
++    }
++
++    static func read() -> String {
++        var attributes = query
++        attributes[kSecReturnData as String] = true
++        attributes[kSecMatchLimit as String] = kSecMatchLimitOne
++        var result: CFTypeRef?
++        guard SecItemCopyMatching(attributes as CFDictionary, &result) == errSecSuccess,
++              let data = result as? Data else { return "" }
++        return String(data: data, encoding: .utf8) ?? ""
++    }
++
++    static func save(_ token: String) throws {
++        guard !token.isEmpty else {
++            let status = SecItemDelete(query as CFDictionary)
++            guard status == errSecSuccess || status == errSecItemNotFound else {
++                throw PhotoCarbError.message("Unable to remove the service token.")
++            }
++            return
++        }
++        let values: [String: Any] = [kSecValueData as String: Data(token.utf8)]
++        var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
++        if status == errSecItemNotFound {
++            var attributes = query.merging(values) { _, value in value }
++            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
++            status = SecItemAdd(attributes as CFDictionary, nil)
++        }
++        guard status == errSecSuccess else {
++            throw PhotoCarbError.message("Unable to store the service token in Keychain.")
++        }
++    }
++}
++
++private final class PhotoCarbNoRedirect: NSObject, URLSessionTaskDelegate {
++    func urlSession(_ session: URLSession, task: URLSessionTask,
++                    willPerformHTTPRedirection response: HTTPURLResponse,
++                    newRequest request: URLRequest,
++                    completionHandler: @escaping (URLRequest?) -> Void) {
++        // Never forward the photo or bearer token to a redirected destination.
++        completionHandler(nil)
++    }
++}
++
++private func photoServiceURL(_ endpoint: String) -> URL? {
++        guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
++              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
++              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
++        return url
++    }
++
++struct PhotoCarbServiceSettingsView: View {
++    @Environment(\.dismiss) private var dismiss
++    @AppStorage("PhotoCarbServiceURL") private var savedEndpoint = ""
++    @AppStorage("PhotoCarbConsentEndpoint") private var consentEndpoint = ""
++    @State private var endpoint = ""
++    @State private var token = ""
++    @State private var allowSharing = false
++    @State private var errorMessage: String?
++
++    var body: some View {
++        Form {
++            Section(header: Text("Estimation service")) {
++                TextField("https://your-service.example/estimate", text: Binding(
++                    get: { endpoint },
++                    set: { endpoint = $0; allowSharing = false }
++                ))
++                .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
++                SecureField("Service access token", text: $token)
++                    .textInputAutocapitalization(.never).disableAutocorrection(true)
++                Text("Enter the access token for your estimation service. This iPhone stores it in Keychain.")
++                    .font(.caption)
++                Toggle("Allow sending food photos and portion notes to this service and OpenAI", isOn: $allowSharing)
++                    .disabled(photoServiceURL(endpoint) == nil)
++                Text("Tap Estimate carbs on the meal screen to send a photo.")
++                    .font(.caption)
++                Button("Save") { save(forget: false) }
++                    .disabled(photoServiceURL(endpoint) == nil || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                Button("Forget service settings", role: .destructive) { save(forget: true) }
++            }
++            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
++        }
++        .navigationTitle("Estimation service")
++        .onAppear {
++            endpoint = savedEndpoint
++            token = PhotoCarbCredential.read()
++            allowSharing = !consentEndpoint.isEmpty && photoServiceURL(endpoint)?.absoluteString == consentEndpoint
++        }
++    }
++
++    private func save(forget: Bool) {
++        do {
++            try PhotoCarbCredential.save(forget ? "" : token.trimmingCharacters(in: .whitespacesAndNewlines))
++            savedEndpoint = forget ? "" : (photoServiceURL(endpoint)?.absoluteString ?? "")
++            consentEndpoint = !forget && allowSharing ? savedEndpoint : ""
++            dismiss()
++        } catch { errorMessage = error.localizedDescription }
++    }
++}
++
++struct PhotoCarbEntryView: View {
++    @Environment(\.presentationMode) private var presentationMode
++    @AppStorage("PhotoCarbServiceURL") private var endpoint = ""
++    @State private var token = PhotoCarbCredential.read()
++    @State private var image: UIImage?
++    @State private var notes = ""
++    @State private var estimate: PhotoCarbEstimate?
++    @State private var reviewedGrams = ""
++    @State private var reviewed = false
++    @AppStorage("PhotoCarbConsentEndpoint") private var consentEndpoint = ""
++    private var consent: Bool { serviceURL != nil && serviceURL?.absoluteString == consentEndpoint }
++    @State private var errorMessage: String?
++    @State private var busy = false
++    @State private var picker: PickerSource?
++    @State private var requestTask: Task<Void, Never>?
++
++    let maximumGrams: Double
++    let onApply: (Double) -> Void
++
++    private enum PickerSource: String, Identifiable {
++        case camera, library
++        var id: String { rawValue }
++    }
++
++    private var amount: Double? {
++        let formatter = NumberFormatter()
++        formatter.locale = .current
++        formatter.numberStyle = .decimal
++        formatter.isLenient = false
++        // Strictly reject partial parses, signs, grouping and exponent notation.
++        let separator = formatter.decimalSeparator ?? "."
++        let normalized = reviewedGrams.trimmingCharacters(in: .whitespacesAndNewlines)
++            .replacingOccurrences(of: separator, with: ".")
++        guard normalized.range(of: #"^[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil,
++              let value = Double(normalized), value.isFinite,
++              value > 0, value <= maximumGrams else { return nil }
++        return value
++    }
++
++    var body: some View {
++        NavigationView {
++            Form {
++                Section(header: Text("Food photo")) {
++                    if let image = image {
++                        Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220)
++                    }
++                    Button("Take food photo", action: openCamera)
++                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
++                    Button("Choose photo") { picker = .library }
++                    TextField("Portion, weight, ingredients (optional)", text: $notes)
++                    if !consent || token.isEmpty || serviceURL == nil {
++                        Text("Set up photo sharing in Loop Settings → Estimation service.").font(.caption)
++                    }
++                    Button("Estimate carbs") { startEstimate() }
++                        .disabled(image == nil || !consent || token.isEmpty || serviceURL == nil)
++                }.disabled(busy)
++                if busy {
++                    Section {
++                        ProgressView("Estimatingâ€¦")
++                        Button("Cancel estimate") {
++                            requestTask?.cancel()
++                            // The task clears busy after cancellation has completed.
++                        }
++                    }
++                }
++                if let estimate = estimate {
++                    Section(header: Text("Review estimate")) {
++                        Text(estimate.summary)
++                        if estimate.canEstimate {
++                            Text("Estimated carbs: \(estimate.carbsGrams, specifier: "%.0f") g")
++                            Text("Possible range: \(estimate.lowerGrams, specifier: "%.0f")â€“\(estimate.upperGrams, specifier: "%.0f") g")
++                                .foregroundColor(.secondary)
++                        }
++                        ForEach(Array(estimate.assumptions.enumerated()), id: \.offset) { _, assumption in
++                            Text(assumption).font(.footnote)
++                        }
++                        if estimate.canEstimate {
++                            TextField("Reviewed carbs (g)", text: $reviewedGrams).keyboardType(.decimalPad)
++                            Toggle("I checked the food, portion and carb amount", isOn: $reviewed)
++                            Button("Use reviewed carbs in meal entry") {
++                                guard reviewed, let amount = amount else { return }
++                                onApply(amount)
++                                presentationMode.wrappedValue.dismiss()
++                            }.disabled(!reviewed || amount == nil || busy)
++                            Text("This fills the meal-entry draft. Review absorption time there, then tap Continue for Loopâ€™s bolus confirmation. Nothing is saved here.")
++                                .font(.caption)
++                        } else {
++                            Text("No usable estimate. Add portion details and try again, or enter carbs manually.")
++                        }
++                    }
++                }
++                if let errorMessage = errorMessage {
++                    Section { Text(errorMessage).foregroundColor(.red) }
++                }
++                Section {
++                    Text("Photo estimates can miss portion sizes, sauces and hidden ingredients. Check the food and portion before using an estimate. Saving carbs in Loop can affect automated insulin delivery.")
++                        .font(.footnote)
++                }
++            }
++            .navigationTitle("Photo carb estimate")
++            .navigationBarTitleDisplayMode(.inline)
++            .toolbar {
++                ToolbarItem(placement: .cancellationAction) {
++                    Button("Cancel") {
++                        requestTask?.cancel()
++                        presentationMode.wrappedValue.dismiss()
++                    }
++                }
++            }
++            .sheet(item: $picker) { source in
++                if source == .camera {
++                    PhotoCarbCamera { selectedImage in
++                        if let selectedImage = selectedImage { setImage(selectedImage) }
++                        picker = nil
++                    }
++                } else {
++                    PhotoCarbLibrary { selectedImage in
++                        if let selectedImage = selectedImage { setImage(selectedImage) }
++                        picker = nil
++                    }
++                }
++            }
++            .onChange(of: notes) { _ in invalidateEstimate() }
++            .onChange(of: endpoint) { _ in invalidateEstimate() }
++            .onChange(of: token) { _ in invalidateEstimate() }
++            .onChange(of: reviewedGrams) { _ in reviewed = false }
++            .onDisappear { requestTask?.cancel() }
++        }
++    }
++
++    private var serviceURL: URL? { photoServiceURL(endpoint) }
++
++    private func invalidateEstimate() {
++        estimate = nil
++        reviewed = false
++        reviewedGrams = ""
++        errorMessage = nil
++    }
++
++    private func setImage(_ image: UIImage) {
++        self.image = image
++        invalidateEstimate()
++    }
++
++    private func openCamera() {
++        AVCaptureDevice.requestAccess(for: .video) { granted in
++            DispatchQueue.main.async {
++                if granted { picker = .camera }
++                else { errorMessage = "Camera access is disabled. Enable it in iPhone Settings, or choose a photo." }
++            }
++        }
++    }
++
++    private func startEstimate() {
++        guard let image = image, let url = serviceURL, consent, !busy else { return }
++        invalidateEstimate()
++        busy = true
++        // Capture a snapshot; later edits must never change an in-flight request.
++        let accessToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
++        let portionNotes = String(notes.prefix(2000))
++        requestTask = Task { @MainActor in
++            defer { busy = false; requestTask = nil }
++            do {
++                let scale = min(1, 1280 / max(image.size.width, image.size.height))
++                let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
++                let format = UIGraphicsImageRendererFormat()
++                format.scale = 1
++                format.opaque = true
++                let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
++                    UIColor.white.setFill()
++                    UIRectFill(CGRect(origin: .zero, size: size))
++                    image.draw(in: CGRect(origin: .zero, size: size))
++                }
++                guard let jpeg = resized.jpegData(compressionQuality: 0.75), jpeg.count <= 1_000_000 else {
++                    throw PhotoCarbError.message("This photo is too large. Try a simpler or smaller photo.")
++                }
++                var request = URLRequest(url: url)
++                request.httpMethod = "POST"
++                request.timeoutInterval = 65
++                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
++                request.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
++                request.httpBody = try JSONSerialization.data(withJSONObject: [
++                    "imageBase64": jpeg.base64EncodedString(), "notes": portionNotes
++                ])
++                let configuration = URLSessionConfiguration.ephemeral
++                configuration.timeoutIntervalForResource = 70
++                let session = URLSession(configuration: configuration, delegate: PhotoCarbNoRedirect(), delegateQueue: nil)
++                defer { session.invalidateAndCancel() }
++                let (data, response) = try await session.data(for: request)
++                try Task.checkCancellation()
++                guard let response = response as? HTTPURLResponse else {
++                    throw PhotoCarbError.message("No response from the estimation service.")
++                }
++                guard response.statusCode == 200 else {
++                    let message: String
++                    switch response.statusCode {
++                    case 401, 403: message = "Service access was rejected. Check your service token."
++                    case 429: message = "Too many requests. Wait before estimating again."
++                    default: message = "The estimation service is unavailable. Try again later or enter carbs manually."
++                    }
++                    throw PhotoCarbError.message(message)
++                }
++                guard data.count <= 32_000 else {
++                    throw PhotoCarbError.message("The service response was too large.")
++                }
++                let result = try JSONDecoder().decode(PhotoCarbEstimate.self, from: data)
++                try result.validate(maximum: maximumGrams)
++                estimate = result
++                reviewedGrams = String(format: "%.0f", result.carbsGrams)
++                reviewed = false
++            } catch {
++                if !Task.isCancelled { errorMessage = "Estimate failed: " + error.localizedDescription }
++            }
++        }
++    }
++}
++
++private struct PhotoCarbCamera: UIViewControllerRepresentable {
++    let completion: (UIImage?) -> Void
++    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
++    func makeUIViewController(context: Context) -> UIImagePickerController {
++        let picker = UIImagePickerController()
++        picker.sourceType = .camera
++        picker.cameraCaptureMode = .photo
++        picker.delegate = context.coordinator
++        return picker
++    }
++    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
++    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
++        let completion: (UIImage?) -> Void
++        init(completion: @escaping (UIImage?) -> Void) { self.completion = completion }
++        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { completion(nil) }
++        func imagePickerController(_ picker: UIImagePickerController,
++                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
++            completion(info[.originalImage] as? UIImage)
++        }
++    }
++}
++
++private struct PhotoCarbLibrary: UIViewControllerRepresentable {
++    let completion: (UIImage?) -> Void
++    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
++    func makeUIViewController(context: Context) -> PHPickerViewController {
++        var configuration = PHPickerConfiguration()
++        configuration.filter = .images
++        configuration.selectionLimit = 1
++        let picker = PHPickerViewController(configuration: configuration)
++        picker.delegate = context.coordinator
++        return picker
++    }
++    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
++    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
++        let completion: (UIImage?) -> Void
++        init(completion: @escaping (UIImage?) -> Void) { self.completion = completion }
++        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
++            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else {
++                completion(nil)
++                return
++            }
++            provider.loadObject(ofClass: UIImage.self) { object, _ in
++                DispatchQueue.main.async { self.completion(object as? UIImage) }
++            }
++        }
++    }
++}
+diff --git a/Loop/Views/SettingsView.swift b/Loop/Views/SettingsView.swift
+index 5575fa8c..cefec91e 100644
+--- a/Loop/Views/SettingsView.swift
++++ b/Loop/Views/SettingsView.swift
+@@ -3,7 +3,7 @@
+ //  LoopUI
+ //
+ //  Created by Rick Pasetto on 6/24/20.
+-//  Copyright © 2020 LoopKit Authors. All rights reserved.
++//  Copyright Â© 2020 LoopKit Authors. All rights reserved.
+ //
+ 
+ import LoopKit
+@@ -89,6 +89,9 @@ public struct SettingsView: View {
+                     }
+                 }
+                 Group {
++                    Section {
++                        NavigationLink("Estimation service", destination: PhotoCarbServiceSettingsView())
++                    }
+                     if viewModel.servicesViewModel.showServices {
+                         servicesSection
+                     }
