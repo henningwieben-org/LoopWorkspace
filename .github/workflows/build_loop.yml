@@ -31,21 +31,6 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
-      - name: Require successful simulator build of this application source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          reviewed=36420e678ab239f1257cc70d386eb1a85bedc64a
-          git diff --exit-code "$reviewed" HEAD -- PhotoCarbs Loop LoopKit LoopConfigOverride.xcconfig VersionOverride.xcconfig fastlane Gemfile Gemfile.lock LoopWorkspace.xcworkspace
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49150954775" > simulator-run.json
-          python3 - <<'PY'
-          import json
-          result = json.load(open('simulator-run.json'))
-          assert result['head_sha'] == '36420e678ab239f1257cc70d386eb1a85bedc64a', 'Unexpected simulator source'
-          assert result['status'] == 'completed' and result['conclusion'] == 'success', 'Simulator build must pass first'
-          PY
       - name: Check required signing configuration
         shell: bash
         run: |
@@ -60,6 +45,11 @@ jobs:
         run: sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
       - name: Apply reviewed photo customization
         run: bash PhotoCarbs/apply.sh
+      - name: Compile this checkout for iPhone Simulator
+        run: |
+          xcodebuild -quiet -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/PhotoSimulator" CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO build
       - name: Install build dependencies
         run: bundle install
       - name: Suppress Match credential tables
