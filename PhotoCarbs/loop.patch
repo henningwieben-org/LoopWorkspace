@@ -126,10 +126,10 @@ index 5831836f..10f894c6 100644
      private var mainCard: some View {
 diff --git a/Loop/Views/PhotoCarbEntryView.swift b/Loop/Views/PhotoCarbEntryView.swift
 new file mode 100644
-index 00000000..a6c4c360
+index 00000000..14d329ab
 --- /dev/null
 +++ b/Loop/Views/PhotoCarbEntryView.swift
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,373 @@
 +// Photo estimates are drafts only. This view cannot save carbs or deliver insulin.
 +import SwiftUI
 +import UIKit
@@ -219,7 +219,8 @@ index 00000000..a6c4c360
 +    @State private var estimate: PhotoCarbEstimate?
 +    @State private var reviewedGrams = ""
 +    @State private var reviewed = false
-+    @State private var consent = false
++    @AppStorage("PhotoCarbConsentEndpoint") private var consentEndpoint = ""
++    private var consent: Bool { serviceURL != nil && serviceURL?.absoluteString == consentEndpoint }
 +    @State private var errorMessage: String?
 +    @State private var busy = false
 +    @State private var picker: PickerSource?
@@ -251,25 +252,6 @@ index 00000000..a6c4c360
 +    var body: some View {
 +        NavigationView {
 +            Form {
-+                Section {
-+                    Text("Photo estimates can miss portion sizes, sauces and hidden ingredients. Check the food and portion before using an estimate. Saving carbs in Loop can affect automated insulin delivery.")
-+                        .font(.footnote)
-+                }
-+                Section(header: Text("Estimation service")) {
-+                    TextField("https://your-service.example/estimate", text: $endpoint)
-+                        .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
-+                    SecureField("Service access token", text: $token)
-+                        .textInputAutocapitalization(.never).disableAutocorrection(true)
-+                    Text("Use your private estimation server, not an OpenAI API key. The access token is stored in this iPhone’s Keychain when you request an estimate.")
-+                        .font(.caption)
-+                    Button("Forget service settings", role: .destructive) {
-+                        do {
-+                            try PhotoCarbCredential.save("")
-+                            endpoint = ""
-+                            token = ""
-+                        } catch { errorMessage = error.localizedDescription }
-+                    }
-+                }.disabled(busy)
 +                Section(header: Text("Food photo")) {
 +                    if let image = image {
 +                        Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220)
@@ -278,9 +260,9 @@ index 00000000..a6c4c360
 +                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
 +                    Button("Choose photo") { picker = .library }
 +                    TextField("Portion, weight, ingredients (optional)", text: $notes)
-+                    Toggle("Send this photo and portion notes to my service and OpenAI", isOn: $consent)
-+                    Text("Only the photo and these notes are sent. Images are resized and re-encoded without the original photo metadata. No glucose, pump or insulin data is included.")
-+                        .font(.caption)
++                    if !consent {
++                        Text("Enable photo sharing in Estimation service below to get an estimate.").font(.caption)
++                    }
 +                    Button("Estimate carbs") { startEstimate() }
 +                        .disabled(image == nil || !consent || token.isEmpty || serviceURL == nil)
 +                }.disabled(busy)
@@ -322,6 +304,32 @@ index 00000000..a6c4c360
 +                if let errorMessage = errorMessage {
 +                    Section { Text(errorMessage).foregroundColor(.red) }
 +                }
++                Section {
++                    Text("Photo estimates can miss portion sizes, sauces and hidden ingredients. Check the food and portion before using an estimate. Saving carbs in Loop can affect automated insulin delivery.")
++                        .font(.footnote)
++                }
++                Section(header: Text("Estimation service")) {
++                    TextField("https://your-service.example/estimate", text: $endpoint)
++                        .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
++                    SecureField("Service access token", text: $token)
++                        .textInputAutocapitalization(.never).disableAutocorrection(true)
++                    Text("Use your private estimation server, not an OpenAI API key. The access token is stored in this iPhone’s Keychain when you request an estimate.")
++                        .font(.caption)
++                    Toggle("Allow sending food photos and portion notes to this service and OpenAI", isOn: Binding(
++                        get: { consent },
++                        set: { allowed in consentEndpoint = allowed ? (serviceURL?.absoluteString ?? "") : "" }
++                    ))
++                    .disabled(serviceURL == nil)
++                    Text("This iPhone remembers your choice. Tap Estimate carbs to send a photo.")
++                        .font(.caption)
++                    Button("Forget service settings", role: .destructive) {
++                        do {
++                            try PhotoCarbCredential.save("")
++                            endpoint = ""
++                            token = ""
++                        } catch { errorMessage = error.localizedDescription }
++                    }
++                }.disabled(busy)
 +            }
 +            .navigationTitle("Photo carb estimate")
 +            .navigationBarTitleDisplayMode(.inline)
@@ -347,7 +355,7 @@ index 00000000..a6c4c360
 +                }
 +            }
 +            .onChange(of: notes) { _ in invalidateEstimate() }
-+            .onChange(of: endpoint) { _ in invalidateEstimate(); consent = false }
++            .onChange(of: endpoint) { _ in invalidateEstimate(); consentEndpoint = "" }
 +            .onChange(of: token) { _ in invalidateEstimate() }
 +            .onChange(of: reviewedGrams) { _ in reviewed = false }
 +            .onDisappear { requestTask?.cancel() }
@@ -370,7 +378,6 @@ index 00000000..a6c4c360
 +
 +    private func setImage(_ image: UIImage) {
 +        self.image = image
-+        consent = false
 +        invalidateEstimate()
 +    }
 +
